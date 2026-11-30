@@ -158,6 +158,7 @@ All settings can be supplied as environment variables using `__` as the separato
 | `Seed__AdminEmail` / `Seed__AdminPassword` | optional | Creates an admin account on startup |
 | `Swagger__Enabled` | optional | Expose Swagger outside Development |
 | `RateLimiting__AuthPerMinute` / `RateLimiting__MarketPerMinute` | optional | Per-IP limits (defaults 10 / 120) |
+| `ForwardedHeaders__Enabled` | behind a proxy | `true` when hosted behind a reverse proxy (Render, Azure App Service…), so rate limits use the client's IP instead of the proxy's |
 
 Frontend: `VITE_API_URL` is the API base URL, set at build time.
 
@@ -182,11 +183,58 @@ Frontend: `VITE_API_URL` is the API base URL, set at build time.
 
 ## Deployment
 
-One low-cost setup:
+The frontend is a static site; the API needs a host that runs .NET (or Docker) plus a SQL Server database. A setup that fits within free tiers:
 
-- **Database**: Azure SQL Database (free offer) or any hosted SQL Server
-- **API**: Azure App Service, or any container host using `backend/Dockerfile`. Set the configuration variables above
-- **Frontend**: Vercel or Netlify (SPA rewrites are included in `vercel.json` and `public/_redirects`). Set `VITE_API_URL` to the deployed API URL, then add the frontend URL to `Cors__AllowedOrigins__0` on the API
+| Part | Host |
+| --- | --- |
+| Frontend | [Vercel](https://vercel.com) (or Netlify) |
+| API | [Render](https://render.com) Docker web service (or Azure App Service) |
+| Database | [Azure SQL Database](https://learn.microsoft.com/azure/azure-sql/database/free-offer) free offer |
+
+### 1. Database
+
+1. Create an Azure SQL Database using the free offer, with a new logical server and SQL authentication.
+2. Under the server's **Networking**, allow public access and add a firewall rule for the API host's outbound IPs (or, for a quick start, `0.0.0.0`–`255.255.255.255`, then tighten it later).
+3. Copy the ADO.NET connection string and fill in the password.
+
+The schema is created by EF Core migrations when the API starts (`Database:MigrateOnStartup` is `true` by default).
+
+### 2. API
+
+On Render, create a **Web Service** from this repository:
+
+- **Root directory**: `backend`
+- **Runtime**: Docker (uses `backend/Dockerfile`; the container listens on port `8080`)
+- **Health check path**: `/health`
+
+Then set these environment variables:
+
+```
+ConnectionStrings__DefaultConnection = <Azure SQL connection string>
+Jwt__SigningKey                      = <random string, 64+ characters>
+Fmp__ApiKey                          = <Financial Modeling Prep key>
+Sec__UserAgent                       = MarketLens/1.0 you@example.com
+Cors__AllowedOrigins__0              = https://<your-frontend>.vercel.app
+ForwardedHeaders__Enabled            = true
+```
+
+Optionally add `Seed__AdminEmail` / `Seed__AdminPassword` to create an admin account. Generate a fresh signing key, for example with `openssl rand -base64 64`; never reuse the development one.
+
+> Free Render instances sleep when idle, so the first request after a while can take up to a minute.
+
+### 3. Frontend
+
+On Vercel, import this repository:
+
+- **Root directory**: `frontend` (Vite is detected automatically)
+- **Environment variable**: `VITE_API_URL = https://<your-api>.onrender.com`
+
+`VITE_API_URL` is read at build time, so redeploy after changing it. SPA rewrites are already in `vercel.json` (and `public/_redirects` for Netlify).
+
+### 4. Check it
+
+- `https://<your-api>/health` returns `Healthy`.
+- The site loads, search returns results, and you can register and sign in. If the browser reports a CORS error, make sure `Cors__AllowedOrigins__0` matches the frontend URL exactly, with no trailing slash.
 
 ## Acknowledgements
 
