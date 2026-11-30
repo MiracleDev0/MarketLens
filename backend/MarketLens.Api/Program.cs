@@ -53,12 +53,15 @@ builder.Services.AddControllers();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<MarketDataExceptionHandler>();
 builder.Services.AddFrontendCors(config);
+builder.Services.AddProxyForwardedHeaders();
 builder.Services.AddMarketLensRateLimiting();
 builder.Services.AddSwaggerWithJwt();
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
 
 var app = builder.Build();
 
+// First, so everything after it sees the real client IP and scheme.
+app.UseProxyForwardedHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
