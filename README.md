@@ -1,0 +1,176 @@
+# MarketLens
+
+**Research public companies through the numbers.** MarketLens is a full-stack web app for looking up a company's financial statements, key ratios and SEC annual reports, keeping a personal portfolio of companies to watch, and sharing research notes with other users.
+
+Built with **ASP.NET Core 10** (Web API, Identity, EF Core, SQL Server) and **React 19** (TypeScript, Vite, Tailwind CSS).
+
+> Add screenshots or a GIF of the running app here, e.g. `docs/screenshot-company.png`.
+
+---
+
+## Features
+
+- **Company search** by ticker or name
+- **Company dashboard** with price, key TTM metrics (P/E, margins, ROE, leverage…), business profile, peer companies and recent **10-K filings**
+- **Financial statements**: five years of income statement, balance sheet and cash flow, as charts and as transposed tables
+- **Dividend history** chart
+- **Accounts**: register and sign in with username or email; JWT authentication with role-based authorization (`User`, `Admin`)
+- **Portfolio**: a personal watchlist stored in the database, available on any device
+- **Research notes**: comments on each company. Anyone can read; only the author (or an admin) can edit or delete
+
+## Architecture
+
+```mermaid
+flowchart LR
+    B[React SPA<br/>Vite + TypeScript] -- "REST + JWT" --> A[ASP.NET Core Web API]
+    A -- EF Core --> D[(SQL Server)]
+    A -- "cached HTTP" --> F[Financial Modeling Prep API]
+    A -- "cached HTTP" --> S[SEC EDGAR]
+```
+
+The browser never talks to third-party APIs directly. The API **proxies and normalizes** all market data:
+
+- **The API key stays on the server.** The frontend only knows the MarketLens API.
+- **Provider responses are mapped into MarketLens's own DTOs**, so the frontend doesn't break if the provider renames fields. The mapper already handles FMP's legacy and current field names.
+- **Responses are cached in memory**, which keeps usage well inside the provider's free daily quota.
+- **Provider failures become typed `ProblemDetails` responses** (`market_data_not_configured`, `market_data_rate_limited`, …), which the UI turns into helpful messages.
+- **10-K filings come straight from SEC EDGAR**, so they work without any API key.
+
+### Backend highlights
+
+| Concern | Approach |
+| --- | --- |
+| Auth | ASP.NET Core Identity + JWT bearer tokens, lockout after repeated failures, case-insensitive login |
+| Authorization | Role-based (`Admin` for catalog writes) and resource-based (only authors can edit their comments) |
+| Data access | EF Core with the repository pattern, migrations applied on startup, unique indexes |
+| Validation & errors | Data annotations, RFC 9457 `ProblemDetails` everywhere, central exception handler |
+| Security | CORS allow-list, per-IP rate limiting on auth and market endpoints, secrets kept out of source control |
+| Ops | `/health` endpoint with a database check, Swagger UI with JWT support, Dockerfile |
+| Tests | xUnit integration tests (`WebApplicationFactory` + in-memory SQLite) and unit tests for the provider mapping |
+
+### Frontend highlights
+
+- Typed API layer with an axios interceptor that attaches the JWT and signs the user out when the session expires
+- Auth and portfolio state in React context; sessions stay in sync across browser tabs
+- Route-level code splitting (the chart library only loads on pages that use it)
+- Loading skeletons, empty states and error states with retry on every data view
+- Responsive layout, keyboard-accessible controls, semantic tables
+
+## Project structure
+
+```
+backend/
+  MarketLens.Api/           ASP.NET Core Web API
+    Controllers/            Account, Market, Portfolio, Comments, Stocks
+    Services/MarketData/    FMP + SEC EDGAR clients, caching, error mapping
+    Services/Auth/          JWT creation
+    Repositories/           EF Core data access
+    Data/                   DbContext, migrations, seeding
+  MarketLens.Api.Tests/     xUnit tests
+frontend/
+  src/
+    pages/                  Route components (company tabs under pages/company)
+    components/             Layout, UI primitives, charts, statement table
+    context/                Auth and portfolio providers
+    services/               Typed API client
+```
+
+## Getting started
+
+### Prerequisites
+
+- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [Node.js 20+](https://nodejs.org/)
+- SQL Server, e.g. the free SQL Server Express or LocalDB
+- A free API key from [Financial Modeling Prep](https://site.financialmodelingprep.com/developer/docs)
+
+### 1. Run the API
+
+```bash
+cd backend/MarketLens.Api
+
+# Store secrets outside the repo (user-secrets is per-machine)
+dotnet user-secrets set "Fmp:ApiKey" "<your FMP key>"
+dotnet user-secrets set "Sec:UserAgent" "MarketLens/1.0 you@example.com"   # SEC asks for a contact address
+
+# Optional: create an admin account on startup
+dotnet user-secrets set "Seed:AdminEmail" "admin@example.com"
+dotnet user-secrets set "Seed:AdminPassword" "<a strong password>"
+
+dotnet run --launch-profile http
+```
+
+The API starts on <http://localhost:5298>, creates the `MarketLens` database on first run, and serves Swagger at <http://localhost:5298/swagger>.
+
+The development connection string in `appsettings.Development.json` points at `.\SQLEXPRESS`. Change it if your SQL Server instance has a different name.
+
+### 2. Run the frontend
+
+```bash
+cd frontend
+cp .env.example .env.local      # VITE_API_URL=http://localhost:5298
+npm install
+npm run dev
+```
+
+Open <http://localhost:5173>.
+
+### Run the tests
+
+```bash
+cd backend
+dotnet test MarketLens.slnx
+```
+
+```bash
+cd frontend
+npm run lint && npm run build
+```
+
+## Configuration
+
+All settings can be supplied as environment variables using `__` as the separator (e.g. `Jwt__SigningKey`).
+
+| Setting | Required | Description |
+| --- | --- | --- |
+| `ConnectionStrings__DefaultConnection` | ✅ | SQL Server connection string |
+| `Jwt__SigningKey` | ✅ | Random string, 32+ characters. The app refuses to start without it |
+| `Fmp__ApiKey` | ✅ | Financial Modeling Prep API key |
+| `Cors__AllowedOrigins__0` | ✅ | The frontend's URL, e.g. `https://marketlens.vercel.app` |
+| `Sec__UserAgent` | recommended | `AppName contact@email`, per [SEC guidelines](https://www.sec.gov/os/accessing-edgar-data) |
+| `Seed__AdminEmail` / `Seed__AdminPassword` | optional | Creates an admin account on startup |
+| `Swagger__Enabled` | optional | Expose Swagger outside Development |
+| `RateLimiting__AuthPerMinute` / `RateLimiting__MarketPerMinute` | optional | Per-IP limits (defaults 10 / 120) |
+
+Frontend: `VITE_API_URL` is the API base URL, set at build time.
+
+## API overview
+
+| Method | Endpoint | Auth | Description |
+| --- | --- | --- | --- |
+| POST | `/api/account/register` | | Create an account, returns a JWT |
+| POST | `/api/account/login` | | Sign in with username or email |
+| GET | `/api/account/me` | User | Current user |
+| GET | `/api/market/search?query=` | | Search companies |
+| GET | `/api/market/{symbol}/profile` · `/metrics` · `/peers` | | Company data |
+| GET | `/api/market/{symbol}/income-statement` · `/balance-sheet` · `/cash-flow` | | Annual statements |
+| GET | `/api/market/{symbol}/dividends` · `/filings` | | Dividend history, 10-K filings |
+| GET / POST | `/api/portfolio` | User | List / add to your portfolio |
+| DELETE | `/api/portfolio/{symbol}` | User | Remove from your portfolio |
+| GET | `/api/comments/{symbol}` | | Notes for a company |
+| POST | `/api/comments/{symbol}` | User | Add a note |
+| PUT / DELETE | `/api/comments/{id}` | Author or Admin | Edit / delete a note |
+| GET | `/api/stocks` | | Locally tracked stocks (filter, sort, paging) |
+| POST / PUT / DELETE | `/api/stocks/{id}` | Admin | Manage the catalog |
+
+## Deployment
+
+One low-cost setup:
+
+- **Database**: Azure SQL Database (free offer) or any hosted SQL Server
+- **API**: Azure App Service, or any container host using `backend/Dockerfile`. Set the configuration variables above
+- **Frontend**: Vercel or Netlify (SPA rewrites are included in `vercel.json` and `public/_redirects`). Set `VITE_API_URL` to the deployed API URL, then add the frontend URL to `Cors__AllowedOrigins__0` on the API
+
+## Acknowledgements
+
+Started from the concepts in Teddy Smith's ASP.NET Core + React "FinShark" tutorial, then redesigned and largely rewritten. Financial data from [Financial Modeling Prep](https://site.financialmodelingprep.com/); filings from [SEC EDGAR](https://www.sec.gov/edgar). For educational use, not investment advice.
