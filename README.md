@@ -4,7 +4,24 @@
 
 Built with **ASP.NET Core 10** (Web API, Identity, EF Core, SQL Server) and **React 19** (TypeScript, Vite, Tailwind CSS).
 
-> Add screenshots or a GIF of the running app here, e.g. `docs/screenshot-company.png`.
+![MarketLens landing page](docs/screenshots/landing.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/company-overview.png" alt="Company overview with key metrics" /></td>
+    <td width="50%"><img src="docs/screenshots/income-statement.png" alt="Income statement chart" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Company overview: key TTM metrics and business profile</sub></td>
+    <td align="center"><sub>Five years of financial statements, charted</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/portfolio.png" alt="Portfolio watchlist" /></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub>Personal portfolio, stored per account</sub></td>
+  </tr>
+</table>
 
 ---
 
