@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="MarketLens.Api.Tests/MarketLens.Api.Tests.csproj" />
+  <Project Path="MarketLens.Api/MarketLens.Api.csproj" />
+</Solution>
