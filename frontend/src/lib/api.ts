@@ -4,11 +4,38 @@ export const API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.rep
 
 const TOKEN_KEY = "marketlens.auth";
 
+declare module "axios" {
+  interface InternalAxiosRequestConfig {
+    /** How many times this request has been retried (see the response interceptor). */
+    retryCount?: number;
+  }
+}
+
 /** Shared axios instance for the MarketLens API. */
 export const api = axios.create({
   baseURL: `${API_URL}/api`,
-  timeout: 20_000,
+  // Generous, because a hosted API on a free tier can take most of a minute to wake up.
+  timeout: 60_000,
 });
+
+/** Statuses a hosting platform returns while the app is starting or briefly unavailable. */
+const WAKING_STATUSES = new Set([502, 503, 504]);
+const MAX_RETRIES = 2;
+
+/** True when the request never got an answer from the API itself, e.g. while it wakes up. */
+function isServerUnavailable(error: AxiosError) {
+  return !error.response || WAKING_STATUSES.has(error.response.status);
+}
+
+/** Only reads are retried automatically: repeating a write could apply it twice. */
+function shouldRetry(error: AxiosError) {
+  const config = error.config;
+  if (!config || axios.isCancel(error) || config.signal?.aborted) return false;
+  if ((config.method ?? "get").toLowerCase() !== "get") return false;
+  return isServerUnavailable(error) && (config.retryCount ?? 0) < MAX_RETRIES;
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let currentToken: string | null = null;
 let onUnauthorized: (() => void) | null = null;
@@ -31,9 +58,15 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (response) => response,
-  (error: AxiosError) => {
+  async (error: AxiosError) => {
     if (error.response?.status === 401 && currentToken) {
       onUnauthorized?.();
+    }
+    if (shouldRetry(error)) {
+      const config = error.config!;
+      config.retryCount = (config.retryCount ?? 0) + 1;
+      await wait(2_000 * config.retryCount);
+      return api.request(config);
     }
     return Promise.reject(error);
   },
@@ -98,8 +131,10 @@ export function getFieldErrors(error: unknown): Record<string, string> {
 
 /** A human-readable message for any API error. */
 export function getErrorMessage(error: unknown, fallback = "Something went wrong. Please try again."): string {
-  if (axios.isAxiosError(error) && !error.response) {
-    return `Can't reach the MarketLens API at ${API_URL}. Is the backend running?`;
+  if (axios.isAxiosError(error) && isServerUnavailable(error)) {
+    if (import.meta.env.DEV) return `Can't reach the MarketLens API at ${API_URL}. Is the backend running?`;
+    if (!navigator.onLine) return "You appear to be offline. Check your connection and try again.";
+    return "The server is waking up after being idle. This can take up to a minute; please try again shortly.";
   }
   const problem = getProblem(error);
   if (problem?.code && friendlyCodes[problem.code]) return friendlyCodes[problem.code];
