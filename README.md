@@ -4,6 +4,10 @@
 
 Built with **ASP.NET Core 10** (Web API, Identity, EF Core, SQL Server) and **React 19** (TypeScript, Vite, Tailwind CSS).
 
+**Live demo:** [market-lens-eta-seven.vercel.app](https://market-lens-eta-seven.vercel.app) · [API docs (Swagger)](https://marketlens-api-miracle-hygzgqbkh0gdctdu.southafricanorth-01.azurewebsites.net/swagger)
+
+> Hosted on free tiers: if the app has been idle, the first request can take up to a minute while the API and database wake up.
+
 ![MarketLens landing page](docs/screenshots/landing.png)
 
 <table>
@@ -183,57 +187,67 @@ Frontend: `VITE_API_URL` is the API base URL, set at build time.
 
 ## Deployment
 
-The frontend is a static site; the API needs a host that runs .NET (or Docker) plus a SQL Server database. A setup that fits within free tiers:
+The live app runs on free tiers:
 
 | Part | Host |
 | --- | --- |
-| Frontend | [Vercel](https://vercel.com) (or Netlify) |
-| API | [Render](https://render.com) Docker web service (or Azure App Service) |
+| Frontend | [Vercel](https://vercel.com) |
+| API | [Azure App Service](https://learn.microsoft.com/azure/app-service/) (Linux, .NET 10, Free F1 plan) |
 | Database | [Azure SQL Database](https://learn.microsoft.com/azure/azure-sql/database/free-offer) free offer |
+
+Keep the API and the database in the same Azure region: every request makes several database round trips.
 
 ### 1. Database
 
-1. Create an Azure SQL Database using the free offer, with a new logical server and SQL authentication.
-2. Under the server's **Networking**, allow public access and add a firewall rule for the API host's outbound IPs (or, for a quick start, `0.0.0.0`–`255.255.255.255`, then tighten it later).
-3. Copy the ADO.NET connection string and fill in the password.
+1. Create a SQL database with the free offer (**SQL databases → Create → SQL database (Free offer)**), on a new logical server that uses **SQL authentication**.
+2. On the server's **Networking** page, enable public access, tick **Allow Azure services and resources to access this server**, and add your own IP if you want to connect from your machine.
+3. Copy the database's **ADO.NET (SQL authentication)** connection string, fill in the password, and raise `Connection Timeout` to `60`: a free database pauses when idle and takes a little while to resume.
 
 The schema is created by EF Core migrations when the API starts (`Database:MigrateOnStartup` is `true` by default).
 
+> Student and free subscriptions can only create resources, and free SQL databases, in some regions. If creation fails with `RequestDisallowedByAzure` or `ProvisioningDisabled`, try another region from the subscription's **Allowed resource deployment regions** policy.
+
 ### 2. API
 
-On Render, create a **Web Service** from this repository:
+1. Create a **Web App**: publish **Code**, runtime **.NET 10**, **Linux**, same region as the database, pricing plan **Free F1**.
+2. Under **Settings → Environment variables → App settings**, add:
 
-- **Root directory**: `backend`
-- **Runtime**: Docker (uses `backend/Dockerfile`; the container listens on port `8080`)
-- **Health check path**: `/health`
+   ```
+   ConnectionStrings__DefaultConnection = <Azure SQL connection string>
+   Jwt__SigningKey                      = <random string, 64+ characters>
+   Fmp__ApiKey                          = <Financial Modeling Prep key>
+   Sec__UserAgent                       = MarketLens/1.0 you@example.com
+   Cors__AllowedOrigins__0              = https://<your-frontend>.vercel.app
+   ForwardedHeaders__Enabled            = true
+   Swagger__Enabled                     = true
+   ```
 
-Then set these environment variables:
+   Generate a fresh signing key, for example with `openssl rand -base64 48`; never reuse the development one. Optionally add `Seed__AdminEmail` / `Seed__AdminPassword` to create an admin account.
+3. Under **Settings → Configuration → General settings**, turn on **HTTPS Only** and **SCM Basic Auth Publishing Credentials**, then download the **publish profile** from the app's Overview page.
+4. Save the publish profile as the repository secret `AZURE_WEBAPP_PUBLISH_PROFILE`, then delete the downloaded file:
 
-```
-ConnectionStrings__DefaultConnection = <Azure SQL connection string>
-Jwt__SigningKey                      = <random string, 64+ characters>
-Fmp__ApiKey                          = <Financial Modeling Prep key>
-Sec__UserAgent                       = MarketLens/1.0 you@example.com
-Cors__AllowedOrigins__0              = https://<your-frontend>.vercel.app
-ForwardedHeaders__Enabled            = true
-```
+   ```bash
+   gh secret set AZURE_WEBAPP_PUBLISH_PROFILE < path/to/app.PublishSettings
+   ```
 
-Optionally add `Seed__AdminEmail` / `Seed__AdminPassword` to create an admin account. Generate a fresh signing key, for example with `openssl rand -base64 64`; never reuse the development one.
+From then on, the `deploy-api` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) publishes the API on every push to `main`, after the backend tests pass. Update `app-name` and the environment URL there if your app is named differently.
 
-> Free Render instances sleep when idle, so the first request after a while can take up to a minute.
+> The Free F1 plan and the free database both sleep when idle, so the first request after a quiet spell can take up to a minute.
+
+The API also ships a [Dockerfile](backend/Dockerfile) for any container host (Render, Fly.io, Azure Container Apps…). Behind any reverse proxy, keep `ForwardedHeaders__Enabled=true`.
 
 ### 3. Frontend
 
 On Vercel, import this repository:
 
 - **Root directory**: `frontend` (Vite is detected automatically)
-- **Environment variable**: `VITE_API_URL = https://<your-api>.onrender.com`
+- **Environment variable**: `VITE_API_URL = https://<your-api>.azurewebsites.net` (no trailing slash)
 
-`VITE_API_URL` is read at build time, so redeploy after changing it. SPA rewrites are already in `vercel.json` (and `public/_redirects` for Netlify).
+`VITE_API_URL` is read at build time, so redeploy after changing it. SPA rewrites are already in `vercel.json` (and `public/_redirects` for Netlify). Vercel redeploys the frontend on every push.
 
 ### 4. Check it
 
-- `https://<your-api>/health` returns `Healthy`.
+- `https://<your-api>/health` returns `Healthy` (this includes a database check).
 - The site loads, search returns results, and you can register and sign in. If the browser reports a CORS error, make sure `Cors__AllowedOrigins__0` matches the frontend URL exactly, with no trailing slash.
 
 ## Acknowledgements
