@@ -38,11 +38,28 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
+  changes:
+    name: Detect changed areas
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            api:
+              - 'backend/**'
+              - '.github/workflows/ci.yml'
+
   deploy-api:
     name: Deploy API to Azure App Service
-    # Only after the tests pass, and only for pushes to main (never pull requests).
-    needs: backend
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Only after the tests pass, only for pushes to main, and only when the API changed:
+    # each deployment restarts the app, and a cold start on the free tier is slow.
+    needs: [backend, changes]
+    if: needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-api
