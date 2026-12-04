@@ -49,7 +49,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: production
-      url: https://marketlens-api-miracle.azurewebsites.net/health
+      url: https://marketlens-api-miracle-hygzgqbkh0gdctdu.southafricanorth-01.azurewebsites.net/health
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
