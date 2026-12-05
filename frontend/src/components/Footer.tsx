@@ -29,8 +29,8 @@ export function Footer() {
   return (
     <footer className="mt-24 border-t border-rule">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
-        <div className="grid gap-10 py-12 md:grid-cols-[1.4fr_1fr_1fr]">
-          <div className="max-w-xs">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-10 py-12 md:grid-cols-[1.4fr_1fr_1fr] md:gap-10">
+          <div className="col-span-2 max-w-xs md:col-span-1">
             <Link to="/" aria-label="MarketLens home" className="inline-block">
               <Logo />
             </Link>
